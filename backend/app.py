@@ -34,26 +34,58 @@ def get_books():
     conn.close()
     return jsonify([dict(book) for book in books])
 
+
 @app.route("/books", methods=["POST"])
 def add_books():
-    data = request.get_json()
-    if not data:
-        return jsonify({"error": "No data"}), 400
-    
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({"error": "Expected a JSON object"}), 400
+
+    title = data.get("title")
+    author = data.get("author")
+
+    if not isinstance(title, str) or not title.strip():
+        return jsonify({"error": "Title is required"}), 400
+
+    if not isinstance(author, str) or not author.strip():
+        return jsonify({"error": "Author is required"}), 400
+
+    isbn = data.get("isbn")
+    published_date = data.get("published_date")
+
+    if any(value is not None and not isinstance(value, str)
+           for value in (isbn, published_date)):
+        return jsonify({"error": "Invalid field type"}), 400
+
     conn = get_db()
+
     try:
-        # "OR IGNORE" prevents the crash if the ISBN is a duplicate
         conn.execute(
-            "INSERT INTO books (title, author, published_date, isbn) VALUES (?, ?, ?, ?)",
-            (data.get("title"), data.get("author"), data.get("published_date"), data.get("isbn") or None)
+            """INSERT INTO books
+               (title, author, published_date, isbn)
+               VALUES (?, ?, ?, ?)""",
+            (
+                title.strip(),
+                author.strip(),
+                (published_date or "").strip() or None,
+                (isbn or "").strip() or None
+            )
         )
+
         conn.commit()
-    except Exception as e:
-        print(f"Server Error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"status": "success"}), 201
+
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        return jsonify({"error": "Duplicate ISBN"}), 409
+
+    except sqlite3.Error:
+        conn.rollback()
+        return jsonify({"error": "Unable to add book"}), 500
+
     finally:
         conn.close()
-    return jsonify({"status": "success"}), 201
 @app.route("/books/<int:id>", methods=["DELETE"])
 def delete_book(id):
     conn = get_db()
@@ -65,6 +97,65 @@ def delete_book(id):
     conn.commit()
     conn.close()
     return jsonify({"status": "deleted"}), 200
-# Add your other routes (DELETE/PUT) below here as needed
+
+@app.route("/books/<int:id>", methods=["PUT"])
+def update_book(id):
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({"error": "Expected a JSON object"}), 400
+
+    title = data.get("title")
+    author = data.get("author")
+
+    if not isinstance(title, str) or not title.strip():
+        return jsonify({"error": "Title is required"}), 400
+
+    if not isinstance(author, str) or not author.strip():
+        return jsonify({"error": "Author is required"}), 400
+
+    isbn = data.get("isbn")
+    published_date = data.get("published_date")
+
+    if any(value is not None and not isinstance(value, str)
+           for value in (isbn, published_date)):
+        return jsonify({"error": "Invalid field type"}), 400
+
+    conn = get_db()
+
+    try:
+        result = conn.execute(
+            """UPDATE books
+               SET title = ?, author = ?,
+                   published_date = ?, isbn = ?
+               WHERE id = ?""",
+            (
+                title.strip(),
+                author.strip(),
+                (published_date or "").strip() or None,
+                (isbn or "").strip() or None,
+                id
+            )
+        )
+
+        if result.rowcount == 0:
+            return jsonify({"error": "Book not found"}), 404
+
+        conn.commit()
+        return jsonify({"status": "updated"}), 200
+
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        return jsonify({"error": "Duplicate ISBN"}), 409
+
+    except sqlite3.Error:
+        conn.rollback()
+        return jsonify({"error": "Unable to update book"}), 500
+
+    finally:
+        conn.close()
+
+
+
 if __name__ == "__main__":
     app.run(debug=True, port=5000)
